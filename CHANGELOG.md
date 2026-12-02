@@ -7,6 +7,7 @@
 - Preserve executable permissions during rollback and validate local state before using it.
 - Reject oversized memory and history writes before replacing existing state.
 - Report empty Python test runs as insufficient evidence for verification and regression comparison.
+- Use the same canonical regression test bytes in both worktrees with Windows line endings.
 - Check the Python suite on Linux and Windows with read-only GitHub Actions permissions.
 - Compiled and tested the GQA exact-commit patch and verified public GitHub source retrieval.
 

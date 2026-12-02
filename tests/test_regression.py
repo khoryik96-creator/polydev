@@ -10,6 +10,7 @@ class RegressionTests(unittest.TestCase):
             root=Path(d)
             def git(*args): return subprocess.check_output(['git',*args],cwd=root,stderr=subprocess.DEVNULL).decode().strip()
             git('init','-b','main');git('config','user.name','Test');git('config','user.email','test@example.invalid');git('config','commit.gpgsign','false')
+            git('config','core.autocrlf','true')
             (root/'app.py').write_text('value=1\n')
             (root/'tests').mkdir()
             (root/'tests/.gitkeep').touch()

@@ -51,9 +51,12 @@ def compare_checks(root, base_sha, sha, checks, *, allow_exec=False, regression_
                     file=ws.resolve(regression_test,for_write=True)
                     if label=='base':
                         if file.exists(): raise ValueError('Regression overlay would overwrite a baseline file')
-                        file.parent.mkdir(parents=True,exist_ok=True); file.write_bytes(overlay)
-                    elif file.read_bytes()!=overlay:
-                        raise ValueError('Candidate test bytes differ from selected Git blob')
+                        file.parent.mkdir(parents=True,exist_ok=True)
+                    elif not file.is_file():
+                        raise ValueError('Candidate test checkout is not a regular file')
+                    # Normalize both disposable worktrees to the exact Git blob
+                    # even when checkout converted the candidate to CRLF.
+                    file.write_bytes(overlay)
                 initial=_snapshot(path); identity=_identity(path)
                 if regression_test is None:
                     results=[dict(ws.run_check(c),check=c) for c in checks]
