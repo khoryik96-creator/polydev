@@ -10,6 +10,7 @@ import tempfile
 from ..github import _git, _text, _sha
 from ..workflow import _identity, _snapshot, _passed, _new_test
 from ..workspace import Workspace, CHECKS, MAX_READ
+from .gates import local_check_issue
 
 
 def compare_checks(root, base_sha, sha, checks, *, allow_exec=False, regression_test=None):
@@ -66,7 +67,14 @@ def compare_checks(root, base_sha, sha, checks, *, allow_exec=False, regression_
             finally:
                 _git(root,'worktree','remove','--force',str(path),timeout=90)
     a,b=report['results']['base'],report['results']['candidate']
-    if any(x.get('error') or x.get('executed') is not True or type(x.get('exit_code')) is not int for x in a+b):
+    issues = [
+        {'revision': label, 'check': result['check'], 'reason': issue}
+        for label, results in report['results'].items()
+        for result in results
+        if (issue := local_check_issue(result['check'], result)) is not None
+    ]
+    if issues:
+        report['evidence_issues'] = issues
         return report
     if _passed(b) and not _passed(a):
         report['verdict']='base_failed_candidate_passed'

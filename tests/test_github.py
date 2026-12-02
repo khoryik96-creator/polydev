@@ -12,17 +12,20 @@ from polydev.workflow import _snapshot
 
 REPO='example/sample'
 SHA='a'*40
+BASE_SHA='d'*40
 BRANCH='polydev/fix-0123456789ab'
 
 class FakeAPI:
     repo=REPO
     def __init__(self,sha=SHA):
         self.head=sha; self.draft=False; self.state='clean'; self.mergeable=True; self.merges=[]; self.created=[]
+        self.base_sha=BASE_SHA
         self.runs=[{'head_sha':sha,'name':'test','status':'completed','conclusion':'success'}]
         self.statuses=[]
     def pr(self,n):
         return {'number':n,'state':'open','draft':self.draft,'mergeable':self.mergeable,'mergeable_state':self.state,
-                'head':{'repo':{'full_name':REPO},'ref':BRANCH,'sha':self.head},'base':{'repo':{'full_name':REPO},'ref':'main'}}
+                'head':{'repo':{'full_name':REPO},'ref':BRANCH,'sha':self.head},
+                'base':{'repo':{'full_name':REPO},'ref':'main','sha':self.base_sha}}
     def checks(self,sha):
         return {'total_count':len(self.runs),'check_runs':self.runs},{'sha':sha,'total_count':len(self.statuses),'statuses':self.statuses}
     def merge(self,n,sha,method):
@@ -64,6 +67,41 @@ class CITests(unittest.TestCase):
         self.api.statuses=[{'context':'security','state':'success'}]
         self.assertTrue(ci_status(self.api,1,'main',SHA,['test','security'])['ci']['passed'])
 
+    def test_merge_blocks_when_ci_is_rerun_after_gqa_review(self):
+        def passing_review(*args, **kwargs):
+            self.api.runs = [dict(self.api.runs[0], status='in_progress')]
+            return {'verdict': 'candidate_review_passed', 'base_sha': BASE_SHA}
+
+        with patch('polydev.qa.candidate.candidate_review', side_effect=passing_review):
+            result = merge_pr(self.api, 1, 'main', SHA, ['test'], approve_merge=True,
+                              gqa_project='project', gqa_review_id='review')
+        self.assertFalse(result['merged'])
+        self.assertFalse(result['ci']['passed'])
+        self.assertEqual(result['ci']['checks'], [{'name': 'test', 'states': ['pending']}])
+        self.assertFalse(self.api.merges)
+
+    def test_merge_blocks_when_pr_base_moves(self):
+        before = self.api.pr(1)
+        self.api.base_sha = 'e' * 40
+        with patch.object(self.api, 'pr', side_effect=[before, self.api.pr(1)]):
+            with self.assertRaisesRegex(DeliveryError, 'Base changed before merge'):
+                merge_pr(self.api, 1, 'main', SHA, ['test'], approve_merge=True)
+        self.assertFalse(self.api.merges)
+
+    def test_merge_blocks_gqa_evidence_for_another_base(self):
+        review = {'verdict': 'candidate_review_passed', 'base_sha': 'e' * 40}
+        with patch('polydev.qa.candidate.candidate_review', return_value=review):
+            with self.assertRaisesRegex(DeliveryError, 'Base changed between CI and GQA'):
+                merge_pr(self.api, 1, 'main', SHA, ['test'], approve_merge=True,
+                         gqa_project='project', gqa_review_id='review')
+        self.assertFalse(self.api.merges)
+
+    def test_merge_rejects_missing_base_sha(self):
+        self.api.base_sha = None
+        with self.assertRaisesRegex(DeliveryError, 'PR base SHA missing or invalid'):
+            merge_pr(self.api, 1, 'main', SHA, ['test'], approve_merge=True)
+        self.assertFalse(self.api.merges)
+
 class DeliveryTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
@@ -93,6 +131,28 @@ class DeliveryTests(unittest.TestCase):
     def test_no_publish_without_approval(self):
         out=self.run_delivery(approve_publish=False); self.assertEqual(out['status'],'verified_local_only');self.assertFalse(out['published']);self.assertFalse(self.api.created)
         self.assertEqual(self.git('status','--porcelain'),'M app.py')
+    def test_delivery_keeps_parent_token_and_filters_git_environment(self):
+        self.git('config', 'core.hooksPath', str(self.root / '.git' / 'test-hooks'))
+        settings = {
+            'POLYDEV_GITHUB_TOKEN': 'test-token',
+            'polydev_github_token': 'test-token',
+            'GIT_ASKPASS': 'test-credential-helper',
+        }
+
+        def blocked_developer(*args, **kwargs):
+            self.assertEqual(os.environ['POLYDEV_GITHUB_TOKEN'], settings['POLYDEV_GITHUB_TOKEN'])
+            return {'verdict': 'blocked'}
+
+        with patch.dict(os.environ, settings), patch.object(subprocess, 'run', wraps=subprocess.run) as git:
+            result = self.run_delivery(blocked_developer, approve_publish=False)
+            self.assertEqual(os.environ['POLYDEV_GITHUB_TOKEN'], settings['POLYDEV_GITHUB_TOKEN'])
+        self.assertEqual(result['status'], 'blocked')
+        self.assertIn('ls-files', [call.args[0][1] for call in git.call_args_list])
+        for call in git.call_args_list:
+            env = call.kwargs['env']
+            self.assertNotIn('POLYDEV_GITHUB_TOKEN', {key.upper() for key in env})
+            self.assertEqual(env['GIT_ASKPASS'], settings['GIT_ASKPASS'])
+
     def test_blocked_development_not_pushed(self):
         out=self.run_delivery(lambda *a,**kw:{'verdict':'blocked'});self.assertEqual(out['status'],'blocked');self.assertFalse(self.api.created)
     def test_digest_mismatch(self):

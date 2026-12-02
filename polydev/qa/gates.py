@@ -1,7 +1,22 @@
-"""Conservative QA assessment of existing evidence; does not execute tests."""
+"""Conservative assessment of QA evidence; does not execute tests."""
 from __future__ import annotations
 
+import re
 from typing import Any
+
+
+def local_check_issue(name: str, result: dict) -> str | None:
+    """Return why a check result cannot be used as test evidence."""
+    if result.get("error"):
+        return result["error"]
+    code = result.get("exit_code")
+    if result.get("executed") is not True or type(code) is not int:
+        return "Check did not produce an exit code"
+    if name == "python-unittest" and code in (0, 5) and re.search(r"\bRan 0 tests?\b", result.get("stderr", "")):
+        return "No unittest tests ran"
+    if name == "python-test" and code == 5:
+        return "No pytest tests ran"
+    return None
 
 
 def assess_quality(quality: dict[str, Any], reviews: list[dict] | None = None) -> dict:

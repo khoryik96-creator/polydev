@@ -1,4 +1,5 @@
 import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -49,6 +50,48 @@ class WorkspaceTests(unittest.TestCase):
             self.skipTest("Symlinks unavailable")
         with self.assertRaises(WorkspaceError):
             self.ws.resolve("link/file.txt")
+
+    def test_git_diff_excludes_blocked_paths_and_stays_inside_workspace(self):
+        for name in (".env", "src/.env.production", "src/.AWS/config", "src/id.pem"):
+            file = self.root / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text("private fixture before\n", encoding="utf-8")
+        outside = self.root / "outside.py"
+        outside.write_text("outside before\n", encoding="utf-8")
+        literal = self.root / "src" / "[draft].txt"
+        literal.write_text("draft before\n", encoding="utf-8")
+        self._stage_workspace_files()
+        for name in (".env", "src/.env.production", "src/.AWS/config", "src/id.pem"):
+            (self.root / name).write_text("private fixture after\n", encoding="utf-8")
+        outside.write_text("outside after\n", encoding="utf-8")
+        literal.write_text("draft after\n", encoding="utf-8")
+        (self.root / "src" / "app.go").unlink()
+
+        root_diff = self.ws.git_diff()
+        self.assertEqual(root_diff["exit_code"], 0)
+        self.assertIn("outside after", root_diff["stdout"])
+        self.assertNotIn("private fixture", str(root_diff))
+        self.assertNotIn(".env", str(root_diff))
+        self.assertNotIn(".AWS", str(root_diff))
+        self.assertNotIn("id.pem", str(root_diff))
+
+        nested_diff = Workspace(self.root / "src").git_diff()
+        self.assertEqual(nested_diff["exit_code"], 0)
+        self.assertIn("draft after", nested_diff["stdout"])
+        self.assertIn("-package main", nested_diff["stdout"])
+        self.assertNotIn("outside", str(nested_diff))
+        self.assertNotIn("private fixture", str(nested_diff))
+
+    def test_git_diff_returns_empty_for_only_excluded_changes(self):
+        self._stage_workspace_files()
+        (self.root / ".env").write_text("PRIVATE=updated\n", encoding="utf-8")
+        diff = self.ws.git_diff()
+        self.assertEqual(diff["exit_code"], 0)
+        self.assertEqual(diff["stdout"], "")
+
+    def _stage_workspace_files(self):
+        for argv in (["init"], ["add", "-f", "--", "."]):
+            subprocess.run(["git", *argv], cwd=self.root, capture_output=True, check=True)
 
     def test_write_declined_by_default(self):
         with patch("builtins.input", return_value="n"):

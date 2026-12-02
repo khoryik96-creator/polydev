@@ -8,15 +8,16 @@ import stat
 import tempfile
 from pathlib import Path
 
-from .scanner import IGNORED_DIRS, safe_walk
+from .scanner import IGNORED_DIRS, IGNORED_NAMES, IGNORED_SUFFIXES, safe_walk
 from .history import LocalHistory, HistoryError
 
 MAX_READ = 128_000
 MAX_WRITE = 128_000
 MAX_RESULT = 12_000
+MAX_DIFF_PATH_BYTES = 12_000
 BLOCKED_PARTS = IGNORED_DIRS | {".ssh", ".aws", ".gnupg", ".git"}
-BLOCKED_FILES = {".env", ".env.local", ".env.production", "id_rsa", "id_ed25519", ".npmrc", ".pypirc", "credentials", "credentials.json"}
-BLOCKED_SUFFIXES = {".pem", ".key", ".p12", ".pfx", ".keystore"}
+BLOCKED_FILES = IGNORED_NAMES
+BLOCKED_SUFFIXES = IGNORED_SUFFIXES
 CHECKS = {
     "go-test": ["go", "test", "-count=1", "./..."],
     "go-vet": ["go", "vet", "./..."],
@@ -33,6 +34,16 @@ CHECKS = {
 
 class WorkspaceError(ValueError):
     pass
+
+
+def _subprocess_environment() -> dict[str, str]:
+    secret_markers = ("PASSWORD", "SECRET", "TOKEN", "API_KEY", "PRIVATE_KEY")
+    environment = {
+        key: value for key, value in os.environ.items()
+        if not any(term in key.upper() for term in secret_markers)
+    }
+    environment["GIT_OPTIONAL_LOCKS"] = "0"
+    return environment
 
 
 class Workspace:
@@ -195,10 +206,7 @@ class Workspace:
             with tempfile.TemporaryDirectory(prefix="polydev-pycache-") as cache:
                 result = subprocess.run(argv, cwd=self.root, capture_output=True, text=True,
                                         errors="replace", timeout=seconds, shell=False,
-                                        env={**{k: v for k, v in os.environ.items()
-                                               if not any(term in k.upper() for term in
-                                               ("PASSWORD", "SECRET", "TOKEN", "API_KEY", "PRIVATE_KEY"))},
-                                             "GIT_OPTIONAL_LOCKS": "0", "PYTHONPYCACHEPREFIX": cache,
+                                        env={**_subprocess_environment(), "PYTHONPYCACHEPREFIX": cache,
                                              "PYTHONDONTWRITEBYTECODE": "1"})
             return {"argv": argv, "exit_code": result.returncode,
                     "stdout": result.stdout[-MAX_RESULT:], "stderr": result.stderr[-MAX_RESULT:]}
@@ -211,7 +219,50 @@ class Workspace:
         return self._command(["git", "status", "--short", "--untracked-files=normal"], 15)
 
     def git_diff(self) -> dict:
-        return self._command(["git", "--no-pager", "diff", "--no-ext-diff", "--no-textconv", "--", "."], 15)
+        command = [
+            "git", "--no-pager", "--literal-pathspecs", "-c", "core.fsmonitor=false",
+            "diff", "--no-ext-diff", "--no-textconv", "--no-renames",
+            "--ignore-submodules=all", "--relative",
+        ]
+        # Ask Git for names and modes before generating any model-visible patches.
+        # Raw NUL-delimited records preserve file names with spaces and newlines.
+        try:
+            with tempfile.TemporaryFile() as records:
+                result = subprocess.run([*command, "--raw", "-z", "--", "."],
+                                        cwd=self.root, stdout=records, stderr=subprocess.DEVNULL,
+                                        timeout=10, env=_subprocess_environment())
+                if result.returncode:
+                    return {"argv": command, "error": "Unable to list changed Git paths"}
+                records.seek(0)
+                raw = records.read(MAX_DIFF_PATH_BYTES + 1)
+        except OSError:
+            return {"argv": command, "error": "Unable to run Git in the workspace"}
+        except subprocess.TimeoutExpired:
+            return {"argv": command, "error": "Timed out listing changed Git paths"}
+        if len(raw) > MAX_DIFF_PATH_BYTES:
+            return {"argv": command, "error": "Too many changed Git paths to preview safely"}
+
+        entries = raw.split(b"\0")
+        if entries[-1] or len(entries) % 2 == 0:
+            return {"argv": command, "error": "Git returned an incomplete changed-path list"}
+        allowed = []
+        regular_modes = {b"000000", b"100644", b"100755"}
+        for header, name in zip(entries[::2], entries[1::2]):
+            fields = header.split()
+            if not header.startswith(b":") or len(fields) != 5 or not name:
+                return {"argv": command, "error": "Git returned an invalid changed-path record"}
+            old_mode, new_mode = fields[0][1:], fields[1]
+            if old_mode not in regular_modes or new_mode not in regular_modes:
+                continue
+            path = os.fsdecode(name)
+            try:
+                self.resolve(path, for_write=True)
+            except (WorkspaceError, OSError):
+                continue
+            allowed.append(path)
+        if not allowed:
+            return {"argv": command, "exit_code": 0, "stdout": "", "stderr": ""}
+        return self._command([*command, "--", *allowed], 15)
 
     def run_check(self, name: str) -> dict:
         if name not in CHECKS:

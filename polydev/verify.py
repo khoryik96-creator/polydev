@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .qa.gates import assess_quality
+from .qa.gates import assess_quality, local_check_issue
 from .qa.gqa import GQAClient
 from .workspace import Workspace, CHECKS
 
@@ -23,9 +23,10 @@ def verify(root: Path, *, checks: list[str] | None = None, allow_exec: bool = Fa
     local_results: list[dict] = []
     for name in checks:
         result = ws.run_check(name)
-        local_results.append({"name": name, "passed": result.get("exit_code") == 0,
+        issue = local_check_issue(name, result)
+        local_results.append({"name": name, "passed": issue is None and result.get("exit_code") == 0,
                               "exit_code": result.get("exit_code"),
-                              "error": result.get("error"),
+                              "error": issue,
                               "stdout_tail": result.get("stdout", "")[-3000:],
                               "stderr_tail": result.get("stderr", "")[-3000:]})
     qa_result = None
