@@ -2,10 +2,27 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 from polydev.qa.regression import compare_checks
 
 class RegressionTests(unittest.TestCase):
     def test_same_new_test_on_base_and_candidate(self):
+        self._assert_exact_comparison()
+
+    def test_comparison_in_a_worktree_parent_with_a_path_alias(self):
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "target"
+            target.mkdir()
+            alias = Path(folder) / "alias"
+            try:
+                alias.symlink_to(target, target_is_directory=True)
+            except (OSError, NotImplementedError):
+                self.skipTest("Directory symlinks unavailable")
+            with patch("polydev.qa.regression.TemporaryDirectory",
+                       side_effect=lambda **options: tempfile.TemporaryDirectory(dir=alias, **options)):
+                self._assert_exact_comparison()
+
+    def _assert_exact_comparison(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d)
             def git(*args): return subprocess.check_output(['git',*args],cwd=root,stderr=subprocess.DEVNULL).decode().strip()
