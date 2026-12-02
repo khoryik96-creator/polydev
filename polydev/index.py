@@ -99,6 +99,21 @@ def _text(source: bytes, node: Node) -> str:
     return source[node.start_byte:node.end_byte].decode("utf-8")
 
 
+def _namespace_name(source: bytes, node: Node) -> str:
+    parts = []
+    while node.type in {"nested_identifier", "member_expression"}:
+        parent = node.child_by_field_name("object")
+        child = node.child_by_field_name("property")
+        if parent is None or child is None or child.type not in _IDENTIFIERS:
+            return ""
+        parts.append(_text(source, child))
+        node = parent
+    if node.type not in _IDENTIFIERS:
+        return ""
+    parts.append(_text(source, node))
+    return ".".join(reversed(parts))
+
+
 def _receiver(source: bytes, node: Node) -> str:
     receiver = node.child_by_field_name("receiver")
     if receiver is None or not receiver.named_children:
@@ -127,7 +142,7 @@ def _tree_entries(source: bytes, path: str, language: str, parser: Parser) -> It
         name_node = node.child_by_field_name("name") if kind else None
         if node.type == "import_spec" and is_go:
             kind, name_node = "import", node.child_by_field_name("path")
-        elif node.type in {"import_statement", "export_statement"} and not is_go:
+        elif node.type in {"import_statement", "import_require_clause", "export_statement"} and not is_go:
             kind, name_node = "import", node.child_by_field_name("source")
         elif node.type in {"variable_declarator", "public_field_definition"} and not is_go:
             value = node.child_by_field_name("value")
@@ -137,6 +152,10 @@ def _tree_entries(source: bytes, path: str, language: str, parser: Parser) -> It
         if name_node is not None and kind:
             if kind == "import":
                 name = _text(source, name_node)[1:-1]
+            elif kind == "namespace":
+                namespace = _namespace_name(source, name_node)
+                if namespace:
+                    name = scope = _qualified(scope, namespace)
             elif name_node.type in _IDENTIFIERS:
                 parent = _receiver(source, node) if node.type == "method_declaration" and is_go else scope
                 name = _qualified(parent, _text(source, name_node))

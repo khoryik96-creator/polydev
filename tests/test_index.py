@@ -158,6 +158,20 @@ class IndexTests(unittest.TestCase):
         self.assertEqual(entries[("Go", "Server.Serve")]["line"], 8)
         self.assertEqual(entries[("TypeScript", "View")]["path"], "web/view.tsx")
 
+    @unittest.skipUnless(HAS_GRAMMARS, "Requires the index extra")
+    def test_typescript_import_assignment_and_dotted_namespace(self):
+        self.write(
+            "legacy.ts",
+            'import client = require("./client");\n'
+            'namespace services /* shared */ . api.v2 { export function start() {} }\n',
+        )
+        report = build_index(self.root)
+        self.assertEqual(
+            [(entry["kind"], entry["name"]) for entry in report["entries"]],
+            [("import", "./client"), ("namespace", "services.api.v2"),
+             ("function", "services.api.v2.start")],
+        )
+
     def test_index_cli_json(self):
         self.write("service.py", "def serve(): pass\n")
         output = io.StringIO()
