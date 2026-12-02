@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add local symbol and static import search in Python, Go, TypeScript and TSX with optional Go and TypeScript parsers.
 - Refresh CI and confirm the PR base and head immediately before an approved merge.
 - Keep the dedicated GitHub API token out of Git subprocesses and excluded paths out of model-visible diffs.
 - Preserve executable permissions during rollback and validate local state before using it.
