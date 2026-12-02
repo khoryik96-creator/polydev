@@ -5,7 +5,7 @@ installation or production requests are performed by this module. Test code
 itself can execute arbitrary commands, so explicit trust is required.
 """
 from pathlib import Path
-import tempfile
+from tempfile import TemporaryDirectory
 
 from ..github import _git, _text, _sha
 from ..workflow import _identity, _snapshot, _passed, _new_test
@@ -41,7 +41,7 @@ def compare_checks(root, base_sha, sha, checks, *, allow_exec=False, regression_
             raise ValueError('Regression test is empty or too large')
     report={'base_sha':base_sha,'commit_sha':sha,'checks':checks,'same_test_overlay':regression_test,
             'release_approved':False,'sandboxed':False,'results':{},'verdict':'inconclusive'}
-    with tempfile.TemporaryDirectory(prefix='polydev-regression-') as folder:
+    with TemporaryDirectory(prefix='polydev-regression-') as folder:
         for label, commit in [('base',base_sha),('candidate',sha)]:
             path=Path(folder)/label
             _git(root,'worktree','add','--detach',str(path),commit,timeout=90)
@@ -57,14 +57,14 @@ def compare_checks(root, base_sha, sha, checks, *, allow_exec=False, regression_
                     # Normalize both disposable worktrees to the exact Git blob
                     # even when checkout converted the candidate to CRLF.
                     file.write_bytes(overlay)
-                initial=_snapshot(path); identity=_identity(path)
+                initial=_snapshot(ws.root); identity=_identity(ws.root)
                 if regression_test is None:
                     results=[dict(ws.run_check(c),check=c) for c in checks]
                 else:
                     # Run the identical selected test file, not two potentially different test suites.
                     test=Path(regression_test)
                     results=[dict(ws._command(['python','-m','unittest','discover','-s',str(test.parent),'-p',test.name]),executed=True,check='python-unittest')]
-                if _identity(path)!=identity or _snapshot(path)!=initial:
+                if _identity(ws.root)!=identity or _snapshot(ws.root)!=initial:
                     raise ValueError('Test modified visible worktree or Git identity; evidence invalid')
                 report['results'][label]=results
             finally:

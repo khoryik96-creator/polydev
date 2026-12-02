@@ -1,7 +1,9 @@
 import hashlib
 import json
 import os
+import shlex
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -169,8 +171,22 @@ class DeliveryTests(unittest.TestCase):
         (self.root/'app.py').write_text('dirty')
         with self.assertRaises(DeliveryError): self.run_delivery()
     def test_filter_transformation_refused(self):
-        self.git('config','filter.strip.clean','sed s/2/9/g');(self.root/'.gitattributes').write_text('app.py filter=strip\n')
-        self.git('add','.gitattributes');self.git('commit','-m','filter');self.git('push','origin','main')
-        out=self.run_delivery();self.assertEqual(out['status'],'blocked',out);self.assertIn('Staged content',out['reason']);self.assertFalse(out['published'])
+        # Keep the baseline bytes, including any Windows CRLF, unchanged.
+        filter_code = 'import sys; sys.stdout.buffer.write(sys.stdin.buffer.read().replace(b"2", b"9"))'
+        clean_filter = shlex.join([Path(sys.executable).as_posix(), '-c', filter_code])
+        self.git('config', 'filter.strip.clean', clean_filter)
+        self.git('config', 'filter.strip.required', 'true')
+        (self.root / '.gitattributes').write_bytes(b'app.py filter=strip\n')
+        self.git('add', '.gitattributes')
+        self.git('commit', '-m', 'filter')
+        self.git('push', 'origin', 'main')
+        self.assertEqual(self.git('status', '--porcelain'), '')
+
+        result = self.run_delivery()
+
+        self.assertEqual(result['status'], 'blocked', result)
+        self.assertIn('Staged content', result['reason'])
+        self.assertEqual(self.git('show', ':app.py'), 'answer=9')
+        self.assertFalse(result['published'])
 
 if __name__=='__main__': unittest.main()
