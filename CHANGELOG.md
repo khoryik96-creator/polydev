@@ -1,4 +1,17 @@
-# v0.6.0 — Candidate-specific QA
+# Changelog
+
+## Unreleased
+
+- Refresh CI and confirm the PR base and head immediately before an approved merge.
+- Keep the dedicated GitHub API token out of Git subprocesses and excluded paths out of model-visible diffs.
+- Preserve executable permissions during rollback and validate local state before using it.
+- Reject oversized memory and history writes before replacing existing state.
+- Report empty Python test runs as insufficient evidence for verification and regression comparison.
+- Use the same canonical regression test bytes in both worktrees with Windows line endings.
+- Check the Python suite on Linux and Windows with read-only GitHub Actions permissions.
+- Compiled and tested the GQA exact-commit patch and verified public GitHub source retrieval.
+
+## v0.6.0 — Candidate-specific QA
 
 - Exact PR commit, base and changed-path scope validation; opt-in GQA review and merge gate.
 - Reject stale, incomplete, uncovered or material finding evidence; no release approval claims.
@@ -14,8 +27,6 @@
 - Explicit human-approved SHA-guarded merge; conflicts, stale SHA, missing/ambiguous/non-success CI and draft state block.
 - Fifteen new offline delivery and CI tests. Real Git local/bare repository tests; mocked GitHub API.
 - No remote CI log repair, automatic conflict resolution, deployment, live GitHub verification or fresh GQA execution.
-
-# Changelog
 
 ## v0.4.0 — Specialist engineering workflow (2026-11-25)
 

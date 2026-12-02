@@ -17,7 +17,7 @@ from typing import Any
 
 from .agent import TOOLS, _client, _execute, instructions
 from .memory import ProjectMemory
-from .qa.gates import assess_quality
+from .qa.gates import assess_quality, local_check_issue
 from .qa.gqa import GQAClient
 from .scanner import inspect
 from .workspace import CHECKS, Workspace, WorkspaceError
@@ -29,10 +29,15 @@ READ_TOOLS = [t for t in TOOLS if t['name'] in {'list_files', 'read_file', 'sear
 DEV_TOOLS = READ_TOOLS + [t for t in TOOLS if t['name'] == 'write_file']
 
 
+def _git_environment() -> dict[str, str]:
+    return {key: value for key, value in os.environ.items()
+            if key.upper() != 'POLYDEV_GITHUB_TOKEN'}
+
+
 def _git(root: Path, *args: str) -> bytes:
     try:
         out = subprocess.run(['git', *args], cwd=root, check=True, capture_output=True,
-                             timeout=20, env={**os.environ, 'GIT_OPTIONAL_LOCKS': '0'})
+                             timeout=20, env={**_git_environment(), 'GIT_OPTIONAL_LOCKS': '0'})
     except (OSError, subprocess.SubprocessError) as exc:
         raise ValueError('Git operation failed; use a valid local repository and check Git installation') from exc
     return out.stdout
@@ -101,7 +106,8 @@ class CandidateWorkspace(Workspace):
             raise WorkspaceError('Workflow cannot create verification configuration or executable scripts')
         # Existing ignored paths are also outside the candidate.
         try:
-            proc = subprocess.run(['git', 'check-ignore', '-q', '--', canonical], cwd=self.root, timeout=10, capture_output=True)
+            proc = subprocess.run(['git', 'check-ignore', '-q', '--', canonical],
+                                  cwd=self.root, timeout=10, capture_output=True, env=_git_environment())
         except (OSError, subprocess.SubprocessError) as exc:
             raise WorkspaceError('Cannot validate Git path') from exc
         if proc.returncode != 1:
@@ -180,7 +186,8 @@ def _checks(root: Path, names: list[str]) -> list[dict]:
 
 
 def _passed(results: list[dict]) -> bool:
-    return bool(results) and all(r.get('executed') is True and type(r.get('exit_code')) is int and r['exit_code'] == 0 and not r.get('error') and not (r.get('check') == 'python-unittest' and re.search(r'\bRan 0 tests?\b', r.get('stderr',''))) for r in results)
+    return bool(results) and all(r.get('exit_code') == 0 and local_check_issue(r.get('check'), r) is None
+                                 for r in results)
 
 
 def _github_repo(url: str) -> str | None:
@@ -221,7 +228,8 @@ def develop(root: Path, task: str, model: str, *, checks: list[str], approve_wri
     original = _snapshot(root)
     frozen = {p.casefold() for p in original if _protected(p)}
     # Refuse before a model call if internal history would pollute the candidate.
-    if subprocess.run(['git','check-ignore','-q','--','.polydev/'],cwd=root,timeout=10).returncode != 0:
+    if subprocess.run(['git','check-ignore','-q','--','.polydev/'],cwd=root,timeout=10,
+                      env=_git_environment()).returncode != 0:
         raise ValueError('Ignore .polydev/ in Git before running develop')
     if client is None:
         client = _client(model).with_options(timeout=90, max_retries=0)

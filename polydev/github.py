@@ -13,7 +13,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from .workflow import _github_repo, _snapshot, _changed, develop
+from .workflow import _git_environment, _github_repo, _snapshot, _changed, develop
 
 _SHA = re.compile(r'[0-9a-f]{40}')
 _REPO = re.compile(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+')
@@ -97,7 +97,8 @@ def _number(value):
 def _git(root, *args, timeout=30):
     try:
         return subprocess.run(['git', *args],cwd=root,
-            check=True,capture_output=True,timeout=timeout,env={**{k:v for k,v in os.environ.items() if k!='POLYDEV_GITHUB_TOKEN'},'GIT_TERMINAL_PROMPT':'0'}).stdout
+            check=True,capture_output=True,timeout=timeout,
+            env={**_git_environment(),'GIT_TERMINAL_PROMPT':'0'}).stdout
     except (OSError, subprocess.SubprocessError):
         raise DeliveryError(f'Git {args[0]} failed; inspect local/remote state before retrying') from None
 
@@ -199,12 +200,7 @@ def deliver(root: Path, task: str, model: str, *, repo: str, base: str, title: s
     _git(root,'switch','-c',branch)
     report={'repository':repo,'base':base,'base_sha':head,'branch':branch,'status':'blocked','published':False,'merged':False}
     try:
-        # The API token is intentionally not exposed to local build/test processes.
-        token=os.environ.pop('POLYDEV_GITHUB_TOKEN',None)
-        try:
-            result=developer(root,task,model,**options)
-        finally:
-            if token is not None: os.environ['POLYDEV_GITHUB_TOKEN']=token
+        result=developer(root,task,model,**options)
         report['development']=result
         if result.get('verdict')!='candidate_verified':
             report['reason']='Development did not produce a verified candidate; branch retained'
@@ -255,6 +251,13 @@ def _pr_identity(pr,repo,base):
         raise DeliveryError('PR must be a same-repository PolyDev branch into the specified base') from None
 
 
+def _pr_base_sha(pr):
+    try:
+        return _sha(pr['base'].get('sha'))
+    except ValueError:
+        raise DeliveryError('PR base SHA missing or invalid') from None
+
+
 def _ci(runs,statuses,sha,required):
     if not required or len(required)>30 or len(set(required))!=len(required) or any(not isinstance(n,str) or not n.strip() or len(n)>200 for n in required):
         raise ValueError('Specify 1..30 distinct required CI check/context names')
@@ -288,8 +291,9 @@ def ci_status(api, number, base, sha, required, *, wait_seconds=0, interval=5):
         pr=api.pr(number)
         if _pr_identity(pr,api.repo,base)!=sha: raise DeliveryError('PR head changed; inspect and approve the new SHA separately')
         if pr.get('state')!='open': raise DeliveryError('PR is not open')
+        base_sha=_pr_base_sha(pr)
         ci=_ci(*api.checks(sha),sha,required)
-        result={'repository':api.repo,'pr_number':number,'sha':sha,'base':base,'draft':pr.get('draft'),
+        result={'repository':api.repo,'pr_number':number,'sha':sha,'base':base,'base_sha':base_sha,'draft':pr.get('draft'),
                 'mergeable':pr.get('mergeable'),'mergeable_state':pr.get('mergeable_state'),'ci':ci,'merged':False}
         if ci['passed'] or time.monotonic()>=deadline:
             return result
@@ -300,23 +304,31 @@ def merge_pr(api, number, base, sha, required, *, approve_merge=False, method='s
              gqa_project=None, gqa_review_id=None, gqa_client=None):
     if not approve_merge: raise ValueError('Explicit --approve-merge required after human review of exact SHA')
     if method not in ('merge','squash','rebase'): raise ValueError('Unsupported merge method')
+    if bool(gqa_project) != bool(gqa_review_id):
+        raise ValueError('Provide both GQA project and review ID for the candidate gate')
     status=ci_status(api,number,base,sha,required)
     if not status['ci']['passed'] or status['draft'] is not False or status['mergeable'] is not True or status['mergeable_state']!='clean':
         status['reason']='CI, review/branch rules or mergeability not satisfied; resolve manually and recheck'; return status
-    if bool(gqa_project) != bool(gqa_review_id):
-        raise ValueError('Provide both GQA project and review ID for the candidate gate')
     if gqa_project:
         from .qa.candidate import candidate_review
         status['gqa_candidate'] = candidate_review(api,number,base,sha,gqa_project,review_id=gqa_review_id,client=gqa_client)
         if status['gqa_candidate']['verdict'] != 'candidate_review_passed':
             status['reason']='GQA candidate source review gate blocked the merge'; return status
-    # Re-read head and mergeability immediately before exact-SHA guarded API merge.
+        if status['gqa_candidate']['base_sha'] != status['base_sha']:
+            raise DeliveryError('Base changed between CI and GQA candidate review; recheck')
+
+    # A rerun can change check results without changing the candidate SHA.
+    status['ci'] = _ci(*api.checks(sha),sha,required)
+    if not status['ci']['passed']:
+        status['reason'] = 'CI no longer passes for this candidate; recheck before merging'
+        return status
+
     pr=api.pr(number)
     if (_pr_identity(pr,api.repo,base)!=sha or pr.get('state')!='open' or pr.get('draft') is not False
             or pr.get('mergeable') is not True or pr.get('mergeable_state')!='clean'):
         raise DeliveryError('PR state changed before merge; recheck')
-    if gqa_project and pr.get('base',{}).get('sha') != status['gqa_candidate']['base_sha']:
-        raise DeliveryError('Base changed after GQA candidate review; recheck')
+    if _pr_base_sha(pr) != status['base_sha']:
+        raise DeliveryError('Base changed before merge; recheck')
     response=api.merge(number,sha,method)
     if not isinstance(response,dict) or response.get('merged') is not True:
         status['reason']='GitHub did not confirm a merge; inspect PR state'; return status

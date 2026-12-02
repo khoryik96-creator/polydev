@@ -1,6 +1,7 @@
 """Exercises v0.2 local state and the GQA HTTP contract against fake local API."""
 import json
 import os
+import stat
 import tempfile
 import threading
 import unittest
@@ -12,6 +13,7 @@ from polydev.cli import main
 from polydev.memory import MemoryError, ProjectMemory
 from polydev.qa.gates import assess_quality
 from polydev.qa.gqa import GQAClient, GQAError
+from polydev.scanner import inspect
 from polydev.verify import verify
 from polydev.workspace import Workspace, WorkspaceError
 
@@ -187,6 +189,21 @@ class LocalStateTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
 
+    def test_scan_ignores_non_object_and_oversized_package_manifests(self):
+        package = self.root / "package.json"
+        package.write_text("[]", encoding="utf-8")
+        self.assertEqual(inspect(self.root)["markers"], [])
+        package.write_text('{"dependencies":{"react":"1.0"},"devDependencies":null}', encoding="utf-8")
+        self.assertEqual(inspect(self.root)["markers"], ["react"])
+        with patch("polydev.scanner.MAX_MANIFEST_BYTES", 30):
+            self.assertEqual(inspect(self.root)["markers"], [])
+
+    def test_scan_skips_credential_directories(self):
+        directory = self.root / ".ssh"
+        directory.mkdir()
+        (directory / "config").write_text("example config", encoding="utf-8")
+        self.assertEqual(inspect(self.root)["example_files"], [])
+
     def test_memory_add_list_remove_and_secrets(self):
         memory = ProjectMemory(self.root)
         self.assertEqual(memory.list(), [])
@@ -197,6 +214,23 @@ class LocalStateTests(unittest.TestCase):
             memory.add("api_key=sk-this-is-a-key")
         self.assertTrue(memory.remove(new["id"]))
         self.assertEqual(memory.list(), [])
+
+    def test_memory_rejects_records_invalid_for_note_operations(self):
+        memory = ProjectMemory(self.root)
+        memory.add("Existing note")
+        memory.path.write_text(json.dumps([{"text": "Missing ID"}]), encoding="utf-8")
+        with self.assertRaisesRegex(MemoryError, "Invalid local project memory format"):
+            memory.prompt_excerpt()
+
+    def test_memory_rejects_writes_over_the_read_limit(self):
+        memory = ProjectMemory(self.root)
+        first_note = memory.add("Existing note")
+        original = memory.path.read_bytes()
+        with patch("polydev.memory.MAX_MEMORY_BYTES", len(original) + 20):
+            with self.assertRaisesRegex(MemoryError, "Memory is full"):
+                memory.add("💡" * 50)
+            self.assertEqual(memory.list(), [first_note])
+        self.assertEqual(memory.path.read_bytes(), original)
 
     def test_write_rollback_existing_file(self):
         existing = self.root / "app.py"
@@ -209,6 +243,42 @@ class LocalStateTests(unittest.TestCase):
         restored = ws.rollback_last(approve=True)
         self.assertTrue(restored["previously_existed"])
         self.assertEqual(existing.read_text(), "print(1)\n")
+
+    @unittest.skipIf(os.name == "nt", "POSIX permissions")
+    def test_rollback_preserves_file_permissions(self):
+        existing = self.root / "tool.sh"
+        existing.write_text("#!/bin/sh\n")
+        existing.chmod(0o755)
+        ws = Workspace(self.root, approve_writes=True)
+        ws.write_file("tool.sh", "#!/bin/sh\nexit 0\n")
+        ws.rollback_last(approve=True)
+        self.assertEqual(stat.S_IMODE(existing.stat().st_mode), 0o755)
+
+    def test_rollback_refuses_invalid_backup_record(self):
+        existing = self.root / "app.py"
+        existing.write_text("original\n")
+        ws = Workspace(self.root, approve_writes=True)
+        ws.write_file("app.py", "updated\n")
+        manifest = self.root / ".polydev" / "write_history.json"
+        records = json.loads(manifest.read_text(encoding="utf-8"))
+        records[0]["backup"] = "unrelated.bak"
+        manifest.write_text(json.dumps(records), encoding="utf-8")
+        with self.assertRaisesRegex(WorkspaceError, "Invalid history manifest"):
+            ws.rollback_last(approve=True)
+        self.assertEqual(existing.read_text(), "updated\n")
+
+    def test_full_history_keeps_previous_file_and_manifest(self):
+        ws = Workspace(self.root, approve_writes=True)
+        ws.write_file("app.py", "original\n")
+        manifest = self.root / ".polydev" / "write_history.json"
+        before = manifest.read_bytes()
+        with patch("polydev.history.MAX_HISTORY_BYTES", len(before)):
+            with self.assertRaisesRegex(WorkspaceError, "History full"):
+                ws.write_file("app.py", "updated\n")
+            with self.assertRaisesRegex(WorkspaceError, "History full"):
+                ws.rollback_last(approve=True)
+        self.assertEqual((self.root / "app.py").read_text(), "original\n")
+        self.assertEqual(manifest.read_bytes(), before)
 
     def test_write_rollback_new_file(self):
         ws = Workspace(self.root, approve_writes=True)
@@ -238,6 +308,12 @@ class LocalStateTests(unittest.TestCase):
     def test_verify_requires_exec_approval(self):
         with self.assertRaisesRegex(ValueError, "--allow-exec"):
             verify(self.root, checks=["python-unittest"])
+
+    def test_verify_blocks_an_empty_unittest_run(self):
+        (self.root / "tests").mkdir()
+        result = verify(self.root, checks=["python-unittest"], allow_exec=True)
+        self.assertEqual(result["verdict"], "blocked")
+        self.assertEqual(result["local_checks"][0]["error"], "No unittest tests ran")
 
     def test_bad_checks_rejected_without_execution(self):
         with self.assertRaisesRegex(ValueError, "Unknown check"):

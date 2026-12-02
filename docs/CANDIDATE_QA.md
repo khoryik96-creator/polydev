@@ -8,7 +8,9 @@ Extract the v0.6 ZIP, activate a Python 3.11+ virtual environment and run `pytho
 
 ## 2. Enable exact-commit reviews in GQA (optional, requires testing)
 
-The inspected GQA code-review handler on main resolves only the repository default branch. Its original API cannot guarantee a feature-branch review. The ZIP includes `integrations/gqa/apply_exact_commit.py`, an opt-in patch targeting `apps/api/code_review.go` Git blob `21fe28245b566c6abf7f481aeaa0623bea81956d` from the [GQA repository](https://github.com/khoryik96-creator/GQA/blob/main/apps/api/code_review.go). All 17 patch anchors were checked against that source through GitHub. The patch has **not** been compiled or run against the complete GQA checkout in this environment.
+The GQA code-review handler on `main` resolves the repository default branch. Use `integrations/gqa/apply_exact_commit.py` to apply the opt-in compatibility patch. The patch targets `apps/api/code_review.go` at Git blob `21fe28245b566c6abf7f481aeaa0623bea81956d`. [View the GQA source](https://github.com/khoryik96-creator/GQA/blob/222d5db416e29a40e17b7747f5a79ce8c7591e97/apps/api/code_review.go)
+
+The patch applied to a disposable GQA checkout at `222d5db4`. On Go 1.27.4, `go test -mod=readonly -count=1 ./...` and `go vet -mod=readonly ./...` passed. A smoke test retrieved the exact PolyDev commit `833b706` and a required test file from public GitHub. An authenticated review still requires a patched GQA installation, a QA account, a configured model provider, and a project linked to an open PolyDev PR.
 
 On a clean local GQA clone, create a new branch. Install Go (including gofmt), then run the patcher from PolyDev:
 
@@ -72,4 +74,4 @@ The CLI rereads GQA evidence and PR scope. The merge gate remains opt-in; omitti
 
 ## Remaining limitations
 
-No automatic remote CI repair, no automatic reproduction for arbitrary GQA findings, no private repository GQA review, no native mobile or arbitrary staging browser execution, no independently sandboxed local test process, and no live GQA/GitHub end-to-end test performed. The source review is not a guarantee of correctness or release approval. Use separate reviewed PRs for fixes, rerun the exact-commit review after any new commit, and do not deploy automatically.
+Open work includes authenticated GQA end-to-end tests, remote CI repair, private repository reviews, mobile and staging browser execution, and sandboxed local tests. Treat source review findings as leads for investigation. Use a reviewed PR for fixes and rerun the exact-commit review after each new commit.

@@ -11,6 +11,7 @@ from pathlib import Path
 MAX_ITEMS = 60
 MAX_NOTE = 1500
 MAX_PROMPT_BYTES = 6000
+MAX_MEMORY_BYTES = 120_000
 _SUSPECT_SECRET = re.compile(r"(?i)(-----BEGIN (?:RSA |OPENSSH |EC )?PRIVATE KEY-----|\b(?:api[_-]?key|access[_-]?token|secret|password)\s*[:=]\s*\S+)")
 
 
@@ -31,16 +32,17 @@ class ProjectMemory:
             raise MemoryError("Refusing symlinked memory location")
         if not self.path.exists():
             return []
-        if self.path.stat().st_size > 120_000:
-            raise MemoryError("Local memory file is too large")
+        if not self.path.is_file() or self.path.stat().st_size > MAX_MEMORY_BYTES:
+            raise MemoryError("Local memory must be a regular file within the size limit")
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
         except (ValueError, OSError, UnicodeError) as exc:
             raise MemoryError("Cannot parse local project memory") from exc
         if not isinstance(data, list) or len(data) > MAX_ITEMS or any(
-            not isinstance(row, dict) or not isinstance(row.get("text"), str)
+            not isinstance(row, dict) or type(row.get("id")) is not int or row["id"] < 1
+            or not isinstance(row.get("text"), str)
             or len(row["text"]) > MAX_NOTE for row in data
-        ):
+        ) or len({row["id"] for row in data}) != len(data):
             raise MemoryError("Invalid local project memory format")
         return data
 
@@ -53,7 +55,7 @@ class ProjectMemory:
         data = self.list()
         if len(data) >= MAX_ITEMS:
             raise MemoryError("Memory is full; remove an obsolete entry first")
-        entry = {"id": max((item.get("id", 0) for item in data if isinstance(item.get("id"), int)), default=0) + 1,
+        entry = {"id": max((item["id"] for item in data), default=0) + 1,
                  "text": text, "created_at": datetime.now(timezone.utc).isoformat()}
         data.append(entry)
         self._save(data)
@@ -83,12 +85,15 @@ class ProjectMemory:
     def _save(self, data: list[dict]) -> None:
         if self.dir.is_symlink():
             raise MemoryError("Refusing symlinked project state")
+        payload = json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8")
+        if len(payload) > MAX_MEMORY_BYTES:
+            raise MemoryError("Memory is full; remove an obsolete entry first")
         self.dir.mkdir(exist_ok=True)
         descriptor, filename = tempfile.mkstemp(prefix=".memory-", dir=self.dir)
         try:
             os.chmod(filename, 0o600)
-            with os.fdopen(descriptor, "w", encoding="utf-8") as f:
-                json.dump(data, f, ensure_ascii=False, indent=2)
+            with os.fdopen(descriptor, "wb") as f:
+                f.write(payload)
             os.replace(filename, self.path)
         finally:
             if os.path.exists(filename):

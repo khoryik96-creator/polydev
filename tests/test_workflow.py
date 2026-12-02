@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import tempfile
 import unittest
@@ -116,6 +117,16 @@ class WorkflowTests(unittest.TestCase):
         self.assertTrue(ws.write_file('tests/test_new.py','# regression test\n')['written'])
         with self.assertRaises(WorkspaceError):
             ws.write_file('tests/test_new.py','changed')
+
+    def test_git_ignore_checks_do_not_inherit_github_api_token(self):
+        with patch.dict(os.environ, {'polydev_github_token': 'test-token'}), \
+                patch.object(subprocess, 'run', wraps=subprocess.run) as run:
+            report, _ = self.run_flow(write_round(2) + review_round())
+        self.assertEqual(report['verdict'], 'candidate_verified')
+        ignore_calls = [call for call in run.call_args_list if call.args[0][:2] == ['git', 'check-ignore']]
+        self.assertEqual([call.args[0][-1] for call in ignore_calls], ['.polydev/', 'app.py'])
+        for call in ignore_calls:
+            self.assertNotIn('POLYDEV_GITHUB_TOKEN', {key.upper() for key in call.kwargs['env']})
 
     def test_check_mutation_detected(self):
         def mutate(root, names):
