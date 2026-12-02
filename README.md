@@ -47,6 +47,17 @@ polydev scan "C:\path\to\your-repository"
 polydev memory add "C:\path\to\your-repository" "Use typed API contracts and add regression tests"
 ```
 
+## Find symbols and imports locally
+
+`polydev index` lists named definitions and static imports with repository-relative paths and line ranges. Python works with the base install. Install the optional parsers for Go (`.go`) and TypeScript (`.ts` and `.tsx`), alongside the agent extra if you use it.
+
+```powershell
+python -m pip install -e ".[index]"
+polydev index "C:\path\to\your-repository" --query Server --limit 20
+```
+
+Search matches names and paths case-insensitively, with exact symbol names first. Indexing parses source locally. The JSON output reports unavailable parsers, skipped files, and scan or result limits. Each scan examines at most 2,000 files within a 16 MB read budget and a 128 KB per-file limit. Import entries identify dependencies by their names in source. Cross-file resolution, call graphs, and persistent caching are pending.
+
 ## Use development agent (OpenAI API key required)
 
 Your ChatGPT subscription is separate from OpenAI API billing. Configure the API key securely in your local environment (never in Git).
