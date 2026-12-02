@@ -1,0 +1,20 @@
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from polydev.qa.regression import compare_checks
+
+class RegressionTests(unittest.TestCase):
+    def test_same_new_test_on_base_and_candidate(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            def git(*args): return subprocess.check_output(['git',*args],cwd=root,stderr=subprocess.DEVNULL).decode().strip()
+            git('init','-b','main');git('config','user.name','Test');git('config','user.email','test@example.invalid');git('config','commit.gpgsign','false')
+            (root/'app.py').write_text('value=1\n');git('add','.');git('commit','-m','base');base=git('rev-parse','HEAD')
+            (root/'app.py').write_text('value=2\n');(root/'tests').mkdir()
+            (root/'tests/test_bug.py').write_text('import unittest\nfrom app import value\nclass Regression(unittest.TestCase):\n    def test_value(self): self.assertEqual(value,2)\n')
+            git('add','.');git('commit','-m','candidate');sha=git('rev-parse','HEAD')
+            with self.assertRaises(ValueError): compare_checks(root,base,sha,['python-unittest'])
+            r=compare_checks(root,base,sha,['python-unittest'],allow_exec=True,regression_test='tests/test_bug.py')
+            self.assertEqual(r['verdict'],'base_failed_candidate_passed',r);self.assertEqual(git('rev-parse','HEAD'),sha);self.assertEqual(git('status','--porcelain'),'')
+            self.assertEqual(len(git('worktree','list','--porcelain').split('worktree ')),2)

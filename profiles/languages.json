@@ -1,0 +1,15 @@
+{
+  "primary_expert_equal_priority": ["Go", "TypeScript", "Python"],
+  "advanced": ["JavaScript", "HTML5", "CSS3", "SQL"],
+  "proficient": ["Rust", "Java", "C#", "C++", "Kotlin", "Swift", "PHP"],
+  "adaptive": ["Ruby", "Dart", "Elixir", "Scala", "Shell", "R", "other languages required by the repository"],
+  "selection_principles": [
+    "Prefer existing project stack and team conventions over personal preferences.",
+    "Compare latency, throughput, interoperability, ecosystem, team skills, operational cost, and maintainability.",
+    "Use TypeScript for typed web frontend/full-stack systems when appropriate.",
+    "Use Go for efficient concurrent services and infrastructure tooling when appropriate.",
+    "Use Python for data-intensive workloads, ML/AI, automation, and backends when appropriate.",
+    "JavaScript, HTML/CSS, and SQL are first-class everyday full-stack capabilities, not afterthoughts.",
+    "Do not rewrite functioning components merely to change languages."
+  ]
+}

@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "polydev-agent"
+version = "0.6.0"
+description = "Repository-aware polyglot full-stack developer agent with Go, TypeScript and Python as co-primary languages"
+readme = "README.md"
+requires-python = ">=3.11"
+license = {text = "MIT"}
+authors = [{name = "PolyDev contributors"}]
+dependencies = []
+
+[project.optional-dependencies]
+agent = ["openai>=2.0.0"]
+
+[project.scripts]
+polydev = "polydev.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["polydev*"]
+
+[tool.setuptools.package-data]
+polydev = ["*.md"]
