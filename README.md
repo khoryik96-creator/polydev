@@ -56,7 +56,17 @@ python -m pip install -e ".[index]"
 polydev index "C:\path\to\your-repository" --query Server --limit 20
 ```
 
-Search matches names and paths case-insensitively, with exact symbol names first. Indexing parses source locally. The JSON output reports unavailable parsers, skipped files, and scan or result limits. Each scan examines at most 2,000 files within a 16 MB read budget and a 128 KB per-file limit. Import entries identify dependencies by their names in source. Cross-file resolution, call graphs, and persistent caching are pending.
+Search matches names and paths case-insensitively, with exact symbol names first. The JSON output reports unavailable parsers, skipped files, and scan or result limits. Each scan examines up to 2,000 files within a 16 MB source read budget and a 128 KB per-file limit.
+
+```powershell
+polydev index . --dependencies --impact src/service.py --cache
+```
+
+`--dependencies` maps static imports to local source candidates in ordinary Python package and `src` layouts, Go modules with local `go.mod` files, and relative TypeScript imports. Python from-imports can add an edge to a same-named submodule. Go resolution uses discovered module paths. Build tags, `go.work`, `replace` directives, and custom TypeScript aliases are outside the graph's coverage. External, ambiguous, and dynamic imports can remain unresolved.
+
+Repeat `--impact PATH` for multiple changed files. The report lists known transitive dependents and their shortest distance from a changed file. It flags unindexed inputs and scan limits. Treat the result as a guide for choosing tests. Runtime calls, configuration changes, and dependencies outside the indexed graph can affect additional files.
+
+Indexing is read-only by default. `--cache` writes parsed metadata to `.polydev/index.json` for a trusted workspace. Each run still reads source to verify its content hash, then skips parsing unchanged files. Dependency resolution uses the current file list and Go manifests. Ignore `.polydev/` in Git to keep the cache local.
 
 ## Use development agent (OpenAI API key required)
 
