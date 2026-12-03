@@ -10,7 +10,7 @@ The outstanding integration check is an authenticated exact-commit review agains
 
 | Version | Scope | Verification |
 | --- | --- | --- |
-| v0.7 | Local Go, TypeScript and Python symbol and import indexing, followed by dependency resolution, change impact, incremental caching and bounded context retrieval. | Exercise real language fixtures in a monorepo and confirm that edits invalidate only affected index entries. |
+| v0.7 | Local Go, TypeScript and Python symbol search, static dependency resolution, transitive change impact, and opt-in syntax caching are implemented. Call graphs, API and schema discovery, and model context retrieval remain open. | Mixed-language fixtures cover import resolution and change impact. Cache tests cover same-size source edits and dependency changes from updated module manifests. |
 | v0.8 | Versioned, project-isolated memory with relevance ranking, stale entry handling and recovery from interrupted operations. | Verify legacy notes, concurrent edits, workspace isolation and recovery. |
 | v0.9 | Provider adapters, model routing, usage and cost reporting, spending limits and failure recovery. | Run provider contract tests and authorized live checks. Verify retry and cost controls under failures. |
 | v1.0 | An engineering dashboard with independent QA evidence, approval controls, resumable jobs and isolated execution. | Run end-to-end Linux and Windows workflows with resource limits, audit records and rollback. |

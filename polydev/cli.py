@@ -16,6 +16,13 @@ def _parser() -> argparse.ArgumentParser:
     subs = parser.add_subparsers(dest="command", required=True)
     scanner = subs.add_parser("scan", help="Local read-only repository inventory")
     scanner.add_argument("repo", type=Path)
+    index = subs.add_parser("index", help="Find symbols and imports in local Python, Go, and TypeScript files")
+    index.add_argument("repo", type=Path)
+    index.add_argument("--query", help="Find entries by name or path")
+    index.add_argument("--limit", type=int, default=100, help="Maximum rows per results list (1..500)")
+    index.add_argument("--dependencies", action="store_true", help="Resolve static imports to indexed local files")
+    index.add_argument("--impact", action="append", metavar="PATH", help="Find dependents of a changed repository-relative file (repeatable)")
+    index.add_argument("--cache", action="store_true", help="Reuse and update the local .polydev/index.json cache")
     for name in ("plan", "run"):
         sub = subs.add_parser(name, help="Model-assisted planning" if name == "plan" else "Approval-gated development")
         sub.add_argument("repo", type=Path)
@@ -149,6 +156,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "scan":
             _json(inspect(args.repo))
+        elif args.command == "index":
+            from .index import build_index
+            _json(build_index(args.repo, query=args.query, limit=args.limit,
+                              dependencies=args.dependencies, impact_paths=args.impact, use_cache=args.cache))
         elif args.command in ("plan", "run"):
             from .agent import run_agent
             print(run_agent(args.repo, args.task, args.model, mode=args.command,
